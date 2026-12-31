@@ -1,8 +1,8 @@
 .env
 .venv/
-supply_chain.db
 .idea/
 __pycache__/
 *.pyc
-*_subcategories.json
 *.iml
+outputs/
+data/

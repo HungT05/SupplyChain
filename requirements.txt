@@ -2,3 +2,4 @@ supabase
 python-dotenv
 google-genai
 pydantic
+edgartools

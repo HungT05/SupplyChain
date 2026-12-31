@@ -19,31 +19,19 @@ def find_category_id(category_name):
     return response.data[0]["id"]
 
 def show_categories():
-    categories_response = (
+    response = (
         supabase
         .table("categories")
         .select("id, name")
+        .eq("is_root", True)
         .order("name")
         .execute()
     )
 
-    links_response = (
-        supabase
-        .table("category_links")
-        .select("child_id")
-        .execute()
-    )
-
-    child_ids = {
-        link["child_id"]
-        for link in (links_response.data or [])
-    }
-
     print("Available categories:\n")
 
-    for category in categories_response.data or []:
-        if category["id"] not in child_ids:
-            print(f"- {category['name']}")
+    for category in response.data or []:
+        print(f"- {category['name']}")
 
 
 def show_requirements(category_name):

@@ -1,5 +1,7 @@
-import httpx
+import argparse
+import re
 
+from datetime import    datetime
 from pathlib import Path
 from typing import List, Literal
 
@@ -9,7 +11,7 @@ from pydantic import BaseModel
 from supabase_client import supabase
 
 from google.genai import types
-
+from save_requirements import save_requirements
 
 class Subcategory(BaseModel):
     name: str
@@ -31,19 +33,67 @@ client = genai.Client(
     http_options=types.HttpOptions(timeout=300000)
 )
 
-category = "Robotics"
+parser = argparse.ArgumentParser(
+    description="Generate supply requirement for a category"
+)
+
+parser.add_argument(
+    "category",
+    help="Category to analyze"
+)
+
+args = parser.parse_args()
+category = args.category
+
+parent_response = (
+    supabase
+    .table("categories")
+    .select("id")
+    .ilike("name", category)
+    .execute()
+)
+
+if not parent_response.data:
+    raise RuntimeError(f"Category not found: {category}")
+
+parent_id = parent_response.data[0]["id"]
+
+children_response = (
+    supabase
+    .table("category_links")
+    .select("child_id")
+    .eq("parent_id", parent_id)
+    .execute()
+)
+
+child_ids = {
+    link["child_id"]
+    for link in (children_response.data or [])
+}
 
 categories_response = (
     supabase
     .table("categories")
-    .select("name")
+    .select("id, name, is_root")
     .execute()
 )
+
+#existing_categories = [ #Hide the current subcategories
+#    row["name"]
+#    for row in (categories_response.data or [])
+#    if row["id"] not in child_ids or row["is_root"]
+#]
 
 existing_categories = [
     row["name"]
     for row in (categories_response.data or [])
 ]
+
+#existing_children = [ #Show the current subcategories, but tell gemini to not return subcategories on the list
+#    row["name"]
+#    for row in (categories_response.data or [])
+#    if row["id"] in child_ids
+#]
 
 prompt = f"""
 You are mapping what an industry depends on.
@@ -96,12 +146,8 @@ try:
 
     print("Gemini response received.")
 
-except httpx.TimeoutException:
-    print("Error: Gemini did not respond within 5 minutes.")
-    raise SystemExit(1)
-
 except Exception as error:
-    print("Error: Gemini request failed.")
+    print("Error: Gemini request failed or timed out.")
     print(f"Details: {error}")
     raise SystemExit(1)
 
@@ -112,13 +158,30 @@ if not output_text:
 
 result = SubcategoryResponse.model_validate_json(output_text)
 
-output_file = Path("robotics_subcategories.json")
+output_directory = Path("outputs")
+output_directory.mkdir(exist_ok=True)
+
+safe_category = re.sub(r"[^a-zA-Z0-9_-]+", "_", category.lower())
+timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+output_file = output_directory / (
+    f"{safe_category}_subcategories_{timestamp}.json"
+)
 output_file.write_text(
     result.model_dump_json(indent=2),
     encoding="utf-8"
 )
 
 print(f"Saved {len(result.subcategories)} subcategories to {output_file}")
+
+try:
+    save_requirements(category, output_file)
+    print("Save subcategories to Supabase")
+
+except Exception as error:
+    print("The JSON file was saved, but the database save failed")
+    print(f"Details: {error}")
+    raise SystemExit(1)
 
 for subcategory in result.subcategories:
     print(f"- {subcategory.name} ({subcategory.spend})")
